@@ -107,7 +107,8 @@ export function AppNav({
                 aria-label={`조치 필요 ${inboxCount ?? 0}건`}
                 data-testid="inbox-badge"
               >
-                {inboxCount ?? 0}
+                {/* 레일 배지는 고정 16px 폭이라 두 자리 이상이면 아이콘을 가린다(#450) — 안 읽음 배지와 같은 99+ 축약. */}
+                {inboxCount && inboxCount > 99 ? "99+" : inboxCount ?? 0}
               </span>
             )}
           </Link>

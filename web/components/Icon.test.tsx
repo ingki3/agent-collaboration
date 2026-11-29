@@ -85,6 +85,16 @@ describe("AppNav 의 아이콘", () => {
     expect(screen.getByText("로그아웃")).toBeTruthy();
   });
 
+  it("받은 요청 배지도 99+ 로 축약한다 — 고정폭 레일 배지가 두 자리 넘는 수에 가려지지 않게(#450)", () => {
+    render(<AppNav workspaceName="A" current="/rooms/r1" inboxCount={100} showSettings userName="u" collapsed />);
+    expect(screen.getByTestId("inbox-badge").textContent).toBe("99+");
+  });
+
+  it("받은 요청이 99 이하면 그대로 숫자를 보인다", () => {
+    render(<AppNav workspaceName="A" current="/rooms/r1" inboxCount={99} showSettings userName="u" collapsed />);
+    expect(screen.getByTestId("inbox-badge").textContent).toBe("99");
+  });
+
   it("collapsed + 워크스페이스 하나면 레일 계정 메뉴는 이름만(선택 상자 없음)", () => {
     render(
       <AppNav

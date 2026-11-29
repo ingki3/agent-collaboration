@@ -17,11 +17,18 @@ import type { StreamEvent } from "@/lib/api/types";
 /**
  * Room 화면(S7, `/rooms/:id`)에서만 내비를 아이콘 레일로 접는다 — 좌(참여자·서브 미션 보드)·가운데·우 3열이
  * 이미 268+1fr+268 로 꽉 차 있어, 모든 화면 공통인 220px 내비가 그 안에서는 상대적으로 비효율적이다(실사용 제안 2026-11).
- * 방 목록(`/rooms`)·방 만들기(`/rooms/new`)·설정/참여자/읽음 기록 같은 하위 페이지는 단순 폼·표라 접지 않는다.
+ * 방 목록(`/rooms`)·방 만들기(`/rooms/new`)·설정/읽음 기록 같은 하위 페이지는 단순 폼·표라 접지 않는다.
+ *
+ * `participants` 는 예외다(#452) — RoomParticipantsDialog 는 "방 화면 위 다이얼로그의 주소"일 뿐 독립된
+ * 폼·표가 아니라서, 방 안 초대 버튼으로 같은 다이얼로그를 열 때(URL 이 안 바뀌어 레일이 유지된다)와 진입
+ * 경로가 달라도 같은 레일 폭을 보여줘야 한다.
  */
 export function isRoomScreenPath(pathname: string): boolean {
   const segs = pathname.split("/").filter(Boolean);
-  return segs[0] === "rooms" && segs.length === 2 && segs[1] !== "new";
+  if (segs[0] !== "rooms") return false;
+  if (segs.length === 2) return segs[1] !== "new";
+  if (segs.length === 3) return segs[2] === "participants";
+  return false;
 }
 
 export function Shell({ children }: { children: React.ReactNode }) {
