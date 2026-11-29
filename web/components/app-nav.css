@@ -37,6 +37,12 @@
 .app-nav--rail .app-nav__ws-select,
 .app-nav--rail .app-nav__user { display: none; }
 .app-nav--rail .app-nav__item { position: relative; width: 40px; justify-content: center; padding: 8px 0; }
+/* 레일에서는 글자 굵기 차이가 안 보여 active 식별성이 약해진다(#451) — 넓은 내비와 같은 배경·테두리를 그대로 켠다. */
+.app-nav--rail .app-nav__item[aria-current="page"] { background: var(--bg); border: 1px solid var(--line); }
+/* 터치 기기(태블릿 등)에서만 44px 높이를 확보한다 — 데스크톱 포인터 밀도는 SCREEN.md 데스크톱 우선 원칙대로 그대로 둔다(#453). */
+@media (pointer: coarse) {
+  .app-nav--rail .app-nav__item { padding: 14px 0; }
+}
 .app-nav--rail .app-nav__label { gap: 0; }
 /*
  * 라벨은 레일에서 평소엔 안 보이지만, hover·키보드 focus 때는 아이콘 옆에 툴팁으로 뜬다(AgentChip 의
