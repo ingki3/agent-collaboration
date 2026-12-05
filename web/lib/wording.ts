@@ -713,6 +713,8 @@ export const ROOM_PANEL = {
   more: ["더 보기 ", ""] as Slotted,
   artifacts_empty: "아직 제출된 아티팩트가 없습니다",
   decisions_empty: "아직 기록된 결정이 없습니다",
+  show_old_versions: "이전 버전도 보기",
+  hide_old_versions: "최신 버전만 보기",
   from_hitl: "사람 확인",
   from_agent: "에이전트",
   row_computer: "컴퓨터",
