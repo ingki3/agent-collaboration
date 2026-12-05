@@ -39,24 +39,7 @@ func missionBusy(ctx context.Context, q db.DBTX, workID uuid.UUID) (bool, error)
 	if err := q.QueryRow(ctx, `SELECT `+busyTaskSQL, workID).Scan(&busy); err != nil {
 		return false, fmt.Errorf("sessions: mission busy: %w", err)
 	}
-	if busy {
-		return true, nil
-	}
-	// A task_card still in_progress or awaiting judgement is real outstanding
-	// work even with no task currently running for it: Lead delegating a new
-	// review card gets its trigger quiet-held before any task for it even
-	// starts (busyTaskSQL excludes held triggers on purpose, so the hold does
-	// not block its own release) — without this, the completion approval
-	// could fire the instant a freshly delegated card has not been touched
-	// at all (실사용 「AX 아이디어 레포트」, 2026-11-29: C-6 재검토 위임 23초
-	// 뒤에 "종료 조건이 모두 충족되었습니다" 질문이 올라갔다).
-	var cardBusy bool
-	if err := q.QueryRow(ctx, `
-		SELECT EXISTS (SELECT 1 FROM task_card c WHERE c.work_id = $1 AND c.status IN ('in_progress', 'result_submitted'))`,
-		workID).Scan(&cardBusy); err != nil {
-		return false, fmt.Errorf("sessions: mission busy (cards): %w", err)
-	}
-	return cardBusy, nil
+	return busy, nil
 }
 
 // revisionAddressed is T-REVISION's gate (complete.go, `approvalAsk &&
