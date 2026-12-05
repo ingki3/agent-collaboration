@@ -5,10 +5,12 @@
  * `/artifacts/:id`(새 탭)로 링크해 브라우저에서 바로 열 수 있게 한다.
  */
 import "@testing-library/jest-dom/vitest";
-import { describe, expect, it } from "vitest";
-import { render, screen } from "@testing-library/react";
+import { afterEach, describe, expect, it } from "vitest";
+import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { RoomPanel } from "./RoomPanel";
 import type { Artifact, Room } from "@/lib/api/types";
+
+afterEach(cleanup);
 
 const room: Room = {
   id: "r1", workspace_id: "ws1", name: "사업 계획서 작성방", description: "", status: "active", visibility: "workspace",
@@ -39,5 +41,41 @@ describe("아티팩트 줄 — url 로 브라우저에서 연다(실사용 요�
     expect(link).toHaveTextContent("business-plan.md");
     expect(link).toHaveAttribute("href", "/artifacts/art1");
     expect(link).toHaveAttribute("target", "_blank");
+  });
+});
+
+describe("아티팩트 목록 — 기본은 최신 버전만, 토글로 이전 버전도 본다", () => {
+  const items = [
+    artifact({ id: "art-old", version: 1, latest: false }),
+    artifact({ id: "art-new", version: 2, latest: true }),
+  ];
+
+  it("기본값: latest !== false 인 것만 보인다(옛 버전은 숨김), 머리줄 수는 전체 그대로", () => {
+    render(
+      <RoomPanel
+        room={room} works={[]} artifacts={items} decisions={[]}
+        selectedWorkId={null} open onToggle={() => undefined}
+      />,
+    );
+    expect(screen.getAllByTestId("artifact-row")).toHaveLength(1);
+    expect(screen.getByTestId("artifact-row")).toHaveAttribute("data-artifact-id", "art-new");
+    expect(screen.getByTestId("room-panel-toggle")).toHaveTextContent("아티팩트 2");
+  });
+
+  it("토글을 누르면 전체(이전 버전 포함)가 보이고, 다시 누르면 최신만으로 돌아간다", () => {
+    render(
+      <RoomPanel
+        room={room} works={[]} artifacts={items} decisions={[]}
+        selectedWorkId={null} open onToggle={() => undefined}
+      />,
+    );
+    const toggle = screen.getByTestId("room-artifacts-version-toggle");
+    expect(toggle).toHaveAttribute("aria-pressed", "false");
+    fireEvent.click(toggle);
+    expect(screen.getAllByTestId("artifact-row")).toHaveLength(2);
+    expect(toggle).toHaveAttribute("aria-pressed", "true");
+    fireEvent.click(toggle);
+    expect(screen.getAllByTestId("artifact-row")).toHaveLength(1);
+    expect(toggle).toHaveAttribute("aria-pressed", "false");
   });
 });

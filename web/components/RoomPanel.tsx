@@ -77,6 +77,8 @@ export function RoomPanel(props: RoomPanelProps) {
   const { room } = props;
   const arts = props.artifacts ?? [];
   const decs = props.decisions ?? [];
+  const [showAllVersions, setShowAllVersions] = useState(false);
+  const visibleArts = showAllVersions ? arts : arts.filter((a) => a.latest !== false);
   const limit = room.limits?.budget_usd ?? null;
   const cost = room.cost_usd ?? 0;
   const iso = room.isolation?.kind ?? "none";
@@ -100,8 +102,18 @@ export function RoomPanel(props: RoomPanelProps) {
             {arts.length === 0 ? (
               <p className="aside__quiet" data-testid="room-artifacts-empty">{ROOM_PANEL.artifacts_empty}</p>
             ) : (
+              <>
+              <button
+                type="button"
+                className="aside__link"
+                aria-pressed={showAllVersions}
+                onClick={() => setShowAllVersions((v) => !v)}
+                data-testid="room-artifacts-version-toggle"
+              >
+                {showAllVersions ? ROOM_PANEL.hide_old_versions : ROOM_PANEL.show_old_versions}
+              </button>
               <Grouped
-                items={arts}
+                items={visibleArts}
                 works={props.works}
                 selected={props.selectedWorkId}
                 testId="room-artifact-group"
@@ -116,6 +128,7 @@ export function RoomPanel(props: RoomPanelProps) {
                   </li>
                 )}
               />
+              </>
             )}
           </section>
           <section className="aside__sec" data-testid="room-decisions">
