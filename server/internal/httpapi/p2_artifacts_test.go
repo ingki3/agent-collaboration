@@ -346,6 +346,36 @@ func TestArtifactBoundaries(t *testing.T) {
 	}
 }
 
+// TestSubmitRejectsSecretLookingContent is the artifact-sharing rollout's
+// step 3 (secret scrubbing, a hard prerequisite for public sharing): a
+// submission whose bytes look like a leaked credential is rejected with 422
+// — not stored, not redacted — and the error never echoes the matched value
+// back. Regression: deleting the artifacts.scanSecrets call in Submit makes
+// this FAIL (the file is stored at 201 instead).
+func TestSubmitRejectsSecretLookingContent(t *testing.T) {
+	f := newP2Fixture(t)
+	sess := f.artifactSession(t, map[string]any{"op": "and", "conditions": []map[string]any{
+		{"type": "artifact_submitted", "who": "assignee"}, {"type": "user_approval"},
+	}})
+	tok, _ := f.agentToken(t, sess, f.leadUUID, "Lead")
+
+	secret := "AKIAIOSFODNN7EXAMPLE"
+	st, out := f.submit(t, sess, tok, "notes.txt", "doc", []byte("AWS_ACCESS_KEY_ID="+secret+"\n"))
+	if st != 422 {
+		t.Fatalf("submit with a secret = %d, want 422: %v", st, out)
+	}
+	if strings.Contains(fmt.Sprint(out), secret) {
+		t.Fatalf("422 body echoed the matched value back: %v", out)
+	}
+
+	// Clean content with the same name still submits normally — the
+	// rejection is about the bytes, not the artifact's name or type.
+	st, out = f.submit(t, sess, tok, "notes.txt", "doc", []byte("평범한 메모입니다.\n"))
+	if st != 201 {
+		t.Fatalf("submit after removing the secret = %d: %v", st, out)
+	}
+}
+
 // TestReviewE6_05_06_RealPath is the DoD row: the golden table's E6-05 and
 // E6-06 reached through the production handler instead of the hook.
 //
