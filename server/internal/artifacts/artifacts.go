@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"io"
 	"path/filepath"
+	"strings"
 	"time"
 
 	"github.com/google/uuid"
@@ -125,6 +126,14 @@ func (s *Service) Submit(ctx context.Context, sessionID uuid.UUID, in SubmitInpu
 	if int64(len(in.Content)) > MaxBytes {
 		return nil, apperr.New(413, "payload_too_large",
 			fmt.Sprintf("파일이 너무 큽니다 — %d바이트를 받았고 상한은 %d바이트(50 MB)입니다", len(in.Content), MaxBytes))
+	}
+	// 비밀값 스캔(아티팩트 공유 롤아웃 3단계) — 공개 공유의 선행 조건. 거부로
+	// 막는다(자동 치환은 diff·코드처럼 내용이 정확해야 하는 아티팩트를 조용히
+	// 바꿔 버린다): 제출자가 비밀값을 지우고 다시 보내야 한다. 값 자체는 절대
+	// 돌려주지 않고 어떤 종류가 걸렸는지만 말한다.
+	if labels := scanSecrets(in.Content); len(labels) > 0 {
+		return nil, apperr.Validation(apperr.Field("file", "secret_detected",
+			"비밀값으로 보이는 문자열이 있어 제출할 수 없습니다 — "+strings.Join(labels, " · ")+". 지우고 다시 제출해 주세요"))
 	}
 	now := s.Clock.Now()
 	tx, err := s.DB.Begin(ctx)
