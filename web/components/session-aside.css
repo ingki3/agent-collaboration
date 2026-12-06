@@ -13,6 +13,10 @@
 .aside__auto { color: var(--s-run-text); font-size: var(--fs-meta); }
 .aside__cost { margin: 0; font-size: var(--fs-card); font-variant-numeric: tabular-nums; }
 .aside__badge { margin-left: 6px; font-size: var(--fs-meta); padding: 1px 5px; border-radius: 999px; border: 1px solid var(--s-wait); color: var(--s-wait-text); }
+.aside__badge--done { border-color: var(--s-done); color: var(--s-done-text); }
+.room-panel__artifact-controls { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin-bottom: 4px; }
+.room-panel__artifact-controls .input { width: auto; flex: 1 1 140px; padding: 4px 8px; font-size: var(--fs-meta); }
+.room-panel__artifact-controls .select { width: auto; padding: 4px 8px; font-size: var(--fs-meta); }
 .aside__bar { height: 4px; background: var(--surface); border-radius: 999px; overflow: hidden; }
 .aside__bar > span { display: block; height: 100%; background: var(--s-run); }
 .aside__dl { margin: 0; display: grid; grid-template-columns: auto 1fr; gap: 2px 8px; font-size: var(--fs-meta); }

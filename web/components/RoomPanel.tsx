@@ -78,7 +78,14 @@ export function RoomPanel(props: RoomPanelProps) {
   const arts = props.artifacts ?? [];
   const decs = props.decisions ?? [];
   const [showAllVersions, setShowAllVersions] = useState(false);
+  const [artifactQuery, setArtifactQuery] = useState("");
+  const [artifactType, setArtifactType] = useState("");
   const visibleArts = showAllVersions ? arts : arts.filter((a) => a.latest !== false);
+  const artifactTypes = Array.from(new Set(arts.map((a) => a.type))).sort();
+  const q = artifactQuery.trim().toLowerCase();
+  const filteredArts = visibleArts.filter(
+    (a) => (q === "" || a.name.toLowerCase().includes(q)) && (artifactType === "" || a.type === artifactType),
+  );
   const limit = room.limits?.budget_usd ?? null;
   const cost = room.cost_usd ?? 0;
   const iso = room.isolation?.kind ?? "none";
@@ -103,31 +110,59 @@ export function RoomPanel(props: RoomPanelProps) {
               <p className="aside__quiet" data-testid="room-artifacts-empty">{ROOM_PANEL.artifacts_empty}</p>
             ) : (
               <>
-              <button
-                type="button"
-                className="aside__link"
-                aria-pressed={showAllVersions}
-                onClick={() => setShowAllVersions((v) => !v)}
-                data-testid="room-artifacts-version-toggle"
-              >
-                {showAllVersions ? ROOM_PANEL.hide_old_versions : ROOM_PANEL.show_old_versions}
-              </button>
-              <Grouped
-                items={visibleArts}
-                works={props.works}
-                selected={props.selectedWorkId}
-                testId="room-artifact-group"
-                row={(a) => (
-                  <li key={a.id} data-testid="artifact-row" data-artifact-id={a.id}>
-                    {/* 실사용 요청(2026-10-14): url 로 브라우저에서 바로 연다 — 전에는 이름이 글자일 뿐이었다. */}
-                    <Link href={openUrl(a.id)} target="_blank" className="aside__name" data-testid="artifact-open">{a.name}</Link>
-                    <span className="aside__ver" data-testid="artifact-version"> v{a.version}</span>
-                    <span className="aside__quiet"> · {a.type} · {a.submitted_by?.agent_name ?? "—"} · {relativeTime(a.created_at)}</span>
-                    {/* v0.19.12 미디어 미리보기(PRD FR-4.3.1) — 우열은 최신 버전만 재생기·썸네일을 단다(이전 버전은 이름 줄만). */}
-                    {a.latest !== false && mediaKind(a.content_type) !== "file" && <MediaGroup items={[a]} bare testId="room-artifact-media" />}
-                  </li>
+              <div className="room-panel__artifact-controls">
+                <input
+                  type="text"
+                  className="input"
+                  placeholder={ROOM_PANEL.search_placeholder}
+                  value={artifactQuery}
+                  onChange={(e) => setArtifactQuery(e.target.value)}
+                  data-testid="room-artifacts-search"
+                />
+                {artifactTypes.length > 1 && (
+                  <select
+                    className="select"
+                    value={artifactType}
+                    onChange={(e) => setArtifactType(e.target.value)}
+                    data-testid="room-artifacts-type-filter"
+                  >
+                    <option value="">{ROOM_PANEL.type_all}</option>
+                    {artifactTypes.map((t) => (
+                      <option key={t} value={t}>{t}</option>
+                    ))}
+                  </select>
                 )}
-              />
+                <button
+                  type="button"
+                  className="aside__link"
+                  aria-pressed={showAllVersions}
+                  onClick={() => setShowAllVersions((v) => !v)}
+                  data-testid="room-artifacts-version-toggle"
+                >
+                  {showAllVersions ? ROOM_PANEL.hide_old_versions : ROOM_PANEL.show_old_versions}
+                </button>
+              </div>
+              {filteredArts.length === 0 ? (
+                <p className="aside__quiet" data-testid="room-artifacts-search-empty">{ROOM_PANEL.search_empty}</p>
+              ) : (
+                <Grouped
+                  items={filteredArts}
+                  works={props.works}
+                  selected={props.selectedWorkId}
+                  testId="room-artifact-group"
+                  row={(a) => (
+                    <li key={a.id} data-testid="artifact-row" data-artifact-id={a.id}>
+                      {/* 실사용 요청(2026-10-14): url 로 브라우저에서 바로 연다 — 전에는 이름이 글자일 뿐이었다. */}
+                      <Link href={openUrl(a.id)} target="_blank" className="aside__name" data-testid="artifact-open">{a.name}</Link>
+                      <span className="aside__ver" data-testid="artifact-version"> v{a.version}</span>
+                      <span className="aside__quiet"> · {a.type} · {a.submitted_by?.agent_name ?? "—"} · {relativeTime(a.created_at)}</span>
+                      {a.endorsement && <span className="aside__badge aside__badge--done" data-testid="artifact-endorsed-badge">{ROOM_PANEL.endorsed_badge}</span>}
+                      {/* v0.19.12 미디어 미리보기(PRD FR-4.3.1) — 우열은 최신 버전만 재생기·썸네일을 단다(이전 버전은 이름 줄만). */}
+                      {a.latest !== false && mediaKind(a.content_type) !== "file" && <MediaGroup items={[a]} bare testId="room-artifact-media" />}
+                    </li>
+                  )}
+                />
+              )}
               </>
             )}
           </section>

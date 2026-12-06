@@ -6,7 +6,7 @@
  */
 import "@testing-library/jest-dom/vitest";
 import { afterEach, describe, expect, it } from "vitest";
-import { cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { RoomPanel } from "./RoomPanel";
 import type { Artifact, Room } from "@/lib/api/types";
 
@@ -77,5 +77,71 @@ describe("아티팩트 목록 — 기본은 최신 버전만, 토글로 이전 �
     fireEvent.click(toggle);
     expect(screen.getAllByTestId("artifact-row")).toHaveLength(1);
     expect(toggle).toHaveAttribute("aria-pressed", "false");
+  });
+});
+
+describe("아티팩트 목록 — 이름 검색·종류 필터·채택 배지", () => {
+  const items = [
+    artifact({ id: "art-plan", name: "business-plan.md", type: "report" }),
+    artifact({
+      id: "art-diff",
+      name: "patch.diff",
+      type: "diff",
+      endorsement: {
+        artifact_id: "art-diff",
+        endorsed_by_agent_id: "a2",
+        endorsed_at: "2026-10-15T00:00:00Z",
+      },
+    }),
+  ];
+
+  it("이름으로 찾으면 해당 아티팩트만 남는다", () => {
+    render(
+      <RoomPanel
+        room={room} works={[]} artifacts={items} decisions={[]}
+        selectedWorkId={null} open onToggle={() => undefined}
+      />,
+    );
+    fireEvent.change(screen.getByTestId("room-artifacts-search"), { target: { value: "patch" } });
+    expect(screen.getAllByTestId("artifact-row")).toHaveLength(1);
+    expect(screen.getByTestId("artifact-row")).toHaveAttribute("data-artifact-id", "art-diff");
+  });
+
+  it("조건에 맞는 것이 없으면 빈 안내가 보인다", () => {
+    render(
+      <RoomPanel
+        room={room} works={[]} artifacts={items} decisions={[]}
+        selectedWorkId={null} open onToggle={() => undefined}
+      />,
+    );
+    fireEvent.change(screen.getByTestId("room-artifacts-search"), { target: { value: "없는이름" } });
+    expect(screen.queryByTestId("artifact-row")).not.toBeInTheDocument();
+    expect(screen.getByTestId("room-artifacts-search-empty")).toBeInTheDocument();
+  });
+
+  it("종류로 거르면 해당 종류만 남는다", () => {
+    render(
+      <RoomPanel
+        room={room} works={[]} artifacts={items} decisions={[]}
+        selectedWorkId={null} open onToggle={() => undefined}
+      />,
+    );
+    fireEvent.change(screen.getByTestId("room-artifacts-type-filter"), { target: { value: "diff" } });
+    expect(screen.getAllByTestId("artifact-row")).toHaveLength(1);
+    expect(screen.getByTestId("artifact-row")).toHaveAttribute("data-artifact-id", "art-diff");
+  });
+
+  it("채택된 아티팩트에만 채택 배지가 보인다", () => {
+    render(
+      <RoomPanel
+        room={room} works={[]} artifacts={items} decisions={[]}
+        selectedWorkId={null} open onToggle={() => undefined}
+      />,
+    );
+    const rows = screen.getAllByTestId("artifact-row");
+    const diffRow = rows.find((r) => r.getAttribute("data-artifact-id") === "art-diff")!;
+    const planRow = rows.find((r) => r.getAttribute("data-artifact-id") === "art-plan")!;
+    expect(within(diffRow).getByTestId("artifact-endorsed-badge")).toHaveTextContent("채택됨");
+    expect(within(planRow).queryByTestId("artifact-endorsed-badge")).not.toBeInTheDocument();
   });
 });
