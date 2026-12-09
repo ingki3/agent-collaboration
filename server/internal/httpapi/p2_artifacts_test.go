@@ -725,6 +725,291 @@ func (f *p2Fixture) rawKeyed(t *testing.T, path, tok, contentType string, body [
 	return res.StatusCode, out
 }
 
+// rawJSON is rawPost's generic-method sibling: tok == "" sends NO Authorization
+// header at all (unlike f.raw, which falls back to the fixture's own cookie) —
+// the only way to prove a route is reachable with ZERO credentials.
+func (f *p2Fixture) rawJSON(t *testing.T, method, path, tok string, body any) (int, map[string]any) {
+	t.Helper()
+	var rd io.Reader
+	if body != nil {
+		b, _ := json.Marshal(body)
+		rd = bytes.NewReader(b)
+	}
+	req, _ := http.NewRequest(method, f.api.srv.URL+path, rd)
+	req.Header.Set("Content-Type", "application/json")
+	if tok != "" {
+		req.Header.Set("Authorization", "Bearer "+tok)
+	}
+	res, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer res.Body.Close()
+	raw, _ := io.ReadAll(res.Body)
+	var out map[string]any
+	_ = json.Unmarshal(raw, &out)
+	return res.StatusCode, out
+}
+
+// rawGetBytes is rawJSON for a binary body (getPublicArtifactContent /
+// downloadArtifact) — tok == "" sends no Authorization header at all.
+func (f *p2Fixture) rawGetBytes(t *testing.T, path, tok string) (int, []byte) {
+	t.Helper()
+	req, _ := http.NewRequest("GET", f.api.srv.URL+path, nil)
+	if tok != "" {
+		req.Header.Set("Authorization", "Bearer "+tok)
+	}
+	res, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer res.Body.Close()
+	body, err := io.ReadAll(res.Body)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return res.StatusCode, body
+}
+
+// shareTokenOf pulls the token out of a public_share_url like
+// "http://x/public/artifacts/<uuid>" — the shape artifactAPI builds.
+func shareTokenOf(t *testing.T, publicURL string) string {
+	t.Helper()
+	i := strings.LastIndex(publicURL, "/")
+	if i < 0 {
+		t.Fatalf("not a public share url: %q", publicURL)
+	}
+	return publicURL[i+1:]
+}
+
+// TestPublicSharingDefaultOnAndToggle is 공개 공유 4단계: a brand-new artifact
+// is public by default (opt-out model, Director 확정), reachable with ZERO
+// credentials, and turning it off hides it again without losing the token
+// (turning it back on reuses the same link).
+func TestPublicSharingDefaultOnAndToggle(t *testing.T) {
+	f := newP2Fixture(t)
+	sess := f.artifactSession(t, map[string]any{"op": "and", "conditions": []map[string]any{
+		{"type": "artifact_submitted", "who": "assignee"}, {"type": "user_approval"},
+	}})
+	tok, _ := f.agentToken(t, sess, f.leadUUID, "Lead")
+
+	st, out := f.submit(t, sess, tok, "report.md", "doc", []byte("본문"))
+	if st != 201 {
+		t.Fatalf("submit = %d: %v", st, out)
+	}
+	a := out["artifact"].(map[string]any)
+	id := str(a, "id")
+	if enabled, _ := a["public_sharing_enabled"].(bool); !enabled {
+		t.Fatalf("a new artifact must default to public (opt-out model): %v", a["public_sharing_enabled"])
+	}
+	publicURL, _ := a["public_share_url"].(string)
+	if publicURL == "" {
+		t.Fatalf("public_share_url must be set when sharing is on: %v", a)
+	}
+	token := shareTokenOf(t, publicURL)
+
+	// Zero credentials — no cookie, no bearer — must still reach it.
+	stPub, pub := f.rawJSON(t, "GET", f.p+"/public/artifacts/"+token, "", nil)
+	if stPub != 200 {
+		t.Fatalf("public get = %d: %v", stPub, pub)
+	}
+	if pub["name"] != "report.md" {
+		t.Fatalf("public artifact name = %v, want report.md", pub["name"])
+	}
+	stContent, body := f.rawGetBytes(t, f.p+"/public/artifacts/"+token+"/content", "")
+	if stContent != 200 || string(body) != "본문" {
+		t.Fatalf("public content = %d %q, want 200 \"본문\"", stContent, body)
+	}
+
+	// Turn sharing off — the SAME zero-credential GET must now 404.
+	off := f.api.must(200, "PATCH", f.p+"/artifacts/"+id+"/sharing", map[string]any{"enabled": false})
+	if enabled, _ := off["public_sharing_enabled"].(bool); enabled {
+		t.Fatalf("public_sharing_enabled must be false after turning it off: %v", off)
+	}
+	if off["public_share_url"] != nil {
+		t.Fatalf("public_share_url must be null while sharing is off: %v", off["public_share_url"])
+	}
+	stOff, _ := f.rawJSON(t, "GET", f.p+"/public/artifacts/"+token, "", nil)
+	if stOff != 404 {
+		t.Fatalf("public get after turning sharing off = %d, want 404", stOff)
+	}
+
+	// Turning it back on reuses the SAME token (no silent reissue).
+	on := f.api.must(200, "PATCH", f.p+"/artifacts/"+id+"/sharing", map[string]any{"enabled": true})
+	if got := shareTokenOf(t, str(on, "public_share_url")); got != token {
+		t.Fatalf("re-enabling must reuse the same token, got %q want %q", got, token)
+	}
+}
+
+// TestReissueShareTokenInvalidatesOldLink is Director's "유출 대비 재발급
+// 가능" confirmation: a fresh token replaces the old one outright, and the
+// old value stops resolving — no revocation list, the value swap IS the
+// revocation.
+func TestReissueShareTokenInvalidatesOldLink(t *testing.T) {
+	f := newP2Fixture(t)
+	sess := f.artifactSession(t, map[string]any{"op": "and", "conditions": []map[string]any{
+		{"type": "artifact_submitted", "who": "assignee"}, {"type": "user_approval"},
+	}})
+	tok, _ := f.agentToken(t, sess, f.leadUUID, "Lead")
+	st, out := f.submit(t, sess, tok, "report.md", "doc", []byte("x"))
+	if st != 201 {
+		t.Fatalf("submit = %d: %v", st, out)
+	}
+	id := str(out["artifact"].(map[string]any), "id")
+	oldToken := shareTokenOf(t, str(out["artifact"].(map[string]any), "public_share_url"))
+
+	reissued := f.api.must(200, "POST", f.p+"/artifacts/"+id+"/sharing/reissue", nil)
+	newToken := shareTokenOf(t, str(reissued, "public_share_url"))
+	if newToken == oldToken {
+		t.Fatal("reissue must change the token")
+	}
+
+	if st, _ := f.rawJSON(t, "GET", f.p+"/public/artifacts/"+oldToken, "", nil); st != 404 {
+		t.Fatalf("the old token must stop resolving, got %d", st)
+	}
+	if st, _ := f.rawJSON(t, "GET", f.p+"/public/artifacts/"+newToken, "", nil); st != 200 {
+		t.Fatalf("the new token must resolve, got %d", st)
+	}
+}
+
+// TestSubmitInheritsSharingAcrossVersions: a public link for v1 keeps
+// working after v2 is submitted (the token floats to the latest version,
+// Director 확정 공개 뷰어는 항상 최신판만), and an explicit off decided on an
+// old version carries forward to the next resubmission too.
+func TestSubmitInheritsSharingAcrossVersions(t *testing.T) {
+	f := newP2Fixture(t)
+	sess := f.artifactSession(t, map[string]any{"op": "and", "conditions": []map[string]any{
+		{"type": "artifact_submitted", "who": "assignee"}, {"type": "user_approval"},
+	}})
+	tok, _ := f.agentToken(t, sess, f.leadUUID, "Lead")
+
+	st, out := f.submit(t, sess, tok, "report.md", "doc", []byte("v1"))
+	if st != 201 {
+		t.Fatalf("submit v1 = %d: %v", st, out)
+	}
+	v1 := out["artifact"].(map[string]any)
+	token := shareTokenOf(t, str(v1, "public_share_url"))
+
+	st, out = f.submit(t, sess, tok, "report.md", "doc", []byte("v2, 더 긴 본문"))
+	if st != 201 {
+		t.Fatalf("submit v2 = %d: %v", st, out)
+	}
+	v2 := out["artifact"].(map[string]any)
+	if got := shareTokenOf(t, str(v2, "public_share_url")); got != token {
+		t.Fatalf("v2 must inherit v1's token, got %q want %q", got, token)
+	}
+	// The v1 link now shows v2's content — "항상 최신판만".
+	stPub, pub := f.rawJSON(t, "GET", f.p+"/public/artifacts/"+token, "", nil)
+	if stPub != 200 || pub["size_bytes"].(float64) != float64(len([]byte("v2, 더 긴 본문"))) {
+		t.Fatalf("public get via v1's token must show v2: %d %v", stPub, pub)
+	}
+
+	// Turn sharing off on the OLD (v1) id — SetPublicSharing must still move
+	// the LATEST (v2) row, not create a second decision on v1.
+	f.api.must(200, "PATCH", f.p+"/artifacts/"+str(v1, "id")+"/sharing", map[string]any{"enabled": false})
+	if st, _ := f.rawJSON(t, "GET", f.p+"/public/artifacts/"+token, "", nil); st != 404 {
+		t.Fatalf("toggling off via the v1 id must still hide the v2 link, got %d", st)
+	}
+
+	st, out = f.submit(t, sess, tok, "report.md", "doc", []byte("v3"))
+	if st != 201 {
+		t.Fatalf("submit v3 = %d: %v", st, out)
+	}
+	v3 := out["artifact"].(map[string]any)
+	if enabled, _ := v3["public_sharing_enabled"].(bool); enabled {
+		t.Fatalf("v3 must inherit v2's explicit off, got public_sharing_enabled=%v", v3["public_sharing_enabled"])
+	}
+}
+
+// TestSetArtifactMainAutoDemotesPrevious is Director's confirmation: a
+// conflicting is_main in the same work is demoted automatically, never
+// rejected — and the public viewer's "관련 아티팩트" section is built from
+// is_main (대표 먼저).
+func TestSetArtifactMainAutoDemotesPrevious(t *testing.T) {
+	f := newP2Fixture(t)
+	sess := f.artifactSession(t, map[string]any{"op": "and", "conditions": []map[string]any{
+		{"type": "artifact_submitted", "who": "assignee"}, {"type": "user_approval"},
+	}})
+	tok, _ := f.agentToken(t, sess, f.leadUUID, "Lead")
+
+	_, outA := f.submit(t, sess, tok, "a.md", "doc", []byte("a"))
+	_, outB := f.submit(t, sess, tok, "b.md", "doc", []byte("b"))
+	idA, idB := str(outA["artifact"].(map[string]any), "id"), str(outB["artifact"].(map[string]any), "id")
+	if outA["artifact"].(map[string]any)["work_id"] == nil {
+		t.Fatal("premise: an agent's submission inside a mission must carry work_id")
+	}
+
+	mainA := f.api.must(200, "PUT", f.p+"/artifacts/"+idA+"/main", nil)
+	if m, _ := mainA["is_main"].(bool); !m {
+		t.Fatalf("A must become main: %v", mainA)
+	}
+
+	mainB := f.api.must(200, "PUT", f.p+"/artifacts/"+idB+"/main", nil)
+	if m, _ := mainB["is_main"].(bool); !m {
+		t.Fatalf("B must become main: %v", mainB)
+	}
+	reGetA := f.api.must(200, "GET", f.p+"/artifacts/"+idA, nil)
+	if m, _ := reGetA["is_main"].(bool); m {
+		t.Fatal("A must have been demoted automatically when B became main (Director 확정)")
+	}
+
+	tokenB := shareTokenOf(t, str(mainB, "public_share_url"))
+	pub := f.api.must(200, "GET", f.p+"/public/artifacts/"+tokenB, nil)
+	related := pub["related"].([]any)
+	if len(related) != 1 {
+		t.Fatalf("B's related list = %d entries, want 1 (A)", len(related))
+	}
+	relA := related[0].(map[string]any)
+	if relA["name"] != "a.md" || relA["is_main"] != false {
+		t.Fatalf("related entry = %v, want a.md with is_main:false", relA)
+	}
+}
+
+// TestSetArtifactMainRequiresWork is Director's confirmation: an artifact
+// outside any mission has no representative concept.
+func TestSetArtifactMainRequiresWork(t *testing.T) {
+	f := newP2Fixture(t)
+	sess := f.artifactSession(t, map[string]any{"op": "and", "conditions": []map[string]any{
+		{"type": "artifact_submitted", "who": "assignee"}, {"type": "user_approval"},
+	}})
+	tok, _ := f.agentToken(t, sess, f.leadUUID, "Lead")
+	_, out := f.submit(t, sess, tok, "a.md", "doc", []byte("a"))
+	id := str(out["artifact"].(map[string]any), "id")
+	if _, err := f.pool.Exec(t.Context(), `UPDATE artifact SET work_id = NULL WHERE id = $1`, mustUUID(t, id)); err != nil {
+		t.Fatal(err)
+	}
+	st, body, _ := f.api.do("PUT", f.p+"/artifacts/"+id+"/main", nil)
+	if st != 422 {
+		t.Fatalf("setting main on a work-less artifact = %d, want 422: %v", st, body)
+	}
+	errs, _ := body["errors"].([]any)
+	if len(errs) != 1 || str(errs[0].(map[string]any), "code") != "required_for_main" {
+		t.Fatalf("errors = %v, want one field error code required_for_main", body["errors"])
+	}
+}
+
+// TestArtifactSharingIsPersonOnly: an agent's own task token may not toggle
+// sharing or set a representative — these are the Director's calls, the
+// same boundary UpdateRoom's budget-limit PATCH already draws.
+func TestArtifactSharingIsPersonOnly(t *testing.T) {
+	f := newP2Fixture(t)
+	sess := f.artifactSession(t, map[string]any{"op": "and", "conditions": []map[string]any{
+		{"type": "artifact_submitted", "who": "assignee"}, {"type": "user_approval"},
+	}})
+	tok, _ := f.agentToken(t, sess, f.leadUUID, "Lead")
+	_, out := f.submit(t, sess, tok, "a.md", "doc", []byte("a"))
+	id := str(out["artifact"].(map[string]any), "id")
+
+	st, body := f.rawJSON(t, "PATCH", f.p+"/artifacts/"+id+"/sharing", tok, map[string]any{"enabled": false})
+	if st != 403 || str(body, "code") != "task_token_scope" {
+		t.Fatalf("agent toggling sharing = %d %v, want 403 task_token_scope", st, body)
+	}
+	st, body = f.rawJSON(t, "PUT", f.p+"/artifacts/"+id+"/main", tok, nil)
+	if st != 403 || str(body, "code") != "task_token_scope" {
+		t.Fatalf("agent setting main = %d %v, want 403 task_token_scope", st, body)
+	}
+}
+
 // TestArtifactBlobIsUnlinkedWithTheRow is review R1: the bytes live in a large
 // object, and a large object is NOT owned by the row that points at it. Nothing
 // in the server calls lo_unlink, and `artifact` cascades off `session`, so a
