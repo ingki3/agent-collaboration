@@ -71,6 +71,19 @@ type Row struct {
 	Review *ReviewRow
 
 	Endorsement *EndorsementRow
+
+	// IsMain, PublicSharingEnabled, PublicShareToken are the public-sharing
+	// rollout's 4th step (공개 공유 4단계). All three "float" to the latest
+	// version of this (SessionID, Name) lineage — Submit inherits them from
+	// the version it supersedes, so a public link or a work's representative
+	// artifact keeps pointing at whatever is newest without anyone re-doing
+	// the designation on every resubmission.
+	IsMain bool
+	// PublicSharingEnabled nil means this lineage has never decided (no
+	// retroactive opt-in — an artifact submitted before this feature shipped
+	// stays nil until someone explicitly calls SetPublicSharing on it).
+	PublicSharingEnabled *bool
+	PublicShareToken     *uuid.UUID
 }
 
 // ReviewRow is the artifact_review row (FR-2.2 agent_approval).
@@ -142,6 +155,40 @@ func (s *Service) Submit(ctx context.Context, sessionID uuid.UUID, in SubmitInpu
 	}
 	defer func() { _ = tx.Rollback(context.WithoutCancel(ctx)) }()
 
+	// 공개 공유 4단계: 같은 이름의 직전 버전에서 is_main·공개 공유 상태를
+	// 물려받는다(이 이름이 처음이면 0행 — ErrNoRows 는 무시, 셋 다 nil/false로
+	// 시작). 완전히 새 이름의 첫 버전만 "신규 제출"이라 opt-out 기본값(공개 켬 ·
+	// 새 토큰)을 받는다 — 과거 버전이 이미 있던 이름은 그 버전의 결정(NULL 포함)을
+	// 그대로 물려받으므로 소급 적용이 아니다.
+	var prevToken *uuid.UUID
+	var prevEnabled *bool
+	var prevMain bool
+	err = tx.QueryRow(ctx, `SELECT public_share_token, public_sharing_enabled, is_main
+		FROM artifact WHERE session_id = $1 AND name = $2 ORDER BY version DESC LIMIT 1`,
+		sessionID, in.Name).Scan(&prevToken, &prevEnabled, &prevMain)
+	if err != nil && !errors.Is(err, pgx.ErrNoRows) {
+		return nil, fmt.Errorf("artifacts: inherit sharing state: %w", err)
+	}
+	shareToken, sharingEnabled := prevToken, prevEnabled
+	if shareToken == nil && prevEnabled == nil {
+		t, e := uuid.New(), true
+		shareToken, sharingEnabled = &t, &e
+	}
+	if prevMain || prevToken != nil {
+		// is_main 과 공개 토큰 둘 다 유니크 제약이 있다(work 당 대표 1개,
+		// 토큰 값 자체도 유일) — 새 버전이 "물려받으려면" 이전 버전이 먼저
+		// 내려놓아야 한다. 토큰은 복사가 아니라 이동이다: 같은 값을 두 행이
+		// 동시에 들 수 없으니 이전 버전에서 지우고 새 버전에 그 값을 그대로
+		// 꽂는다 — 그래서 어느 순간에도 이 계보의 "현재 최신" 행 단 하나만
+		// 토큰을 들고 있고, GetByPublicToken 은 최신판을 다시 쫓아갈 필요가
+		// 없다.
+		if _, err := tx.Exec(ctx, `UPDATE artifact SET is_main = false, public_share_token = NULL
+			WHERE session_id = $1 AND name = $2 AND (is_main OR public_share_token IS NOT NULL)`,
+			sessionID, in.Name); err != nil {
+			return nil, fmt.Errorf("artifacts: move sharing state off previous version: %w", err)
+		}
+	}
+
 	// The room is the lock (versions are per room × name, FR-2A.5 [V19-B]);
 	// the mission is the submitting task's (FR-3.1.1: a task runs for its
 	// lane's mission), else — a person submitting with no task — the room's
@@ -204,12 +251,12 @@ func (s *Service) Submit(ctx context.Context, sessionID uuid.UUID, in SubmitInpu
 	err = tx.QueryRow(ctx, `
 		INSERT INTO artifact (session_id, name, version, type, storage_ref, size_bytes, content_type,
 		                      description, submitted_by_task_id, submitted_by_agent_id, submitted_by_user_id, created_at, work_id,
-		                      content_type_judged)
+		                      content_type_judged, is_main, public_sharing_enabled, public_share_token)
 		VALUES ($1, $2, (SELECT coalesce(max(version), 0) + 1 FROM artifact WHERE session_id = $1 AND name = $2),
-		        $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, true)
+		        $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, true, $13, $14, $15)
 		RETURNING id, version, created_at`,
 		sessionID, in.Name, in.Type, storagePrefix+fmt.Sprint(oid), int64(len(in.Content)), ct, desc,
-		in.TaskID, in.AgentID, in.UserID, now, work).
+		in.TaskID, in.AgentID, in.UserID, now, work, prevMain, sharingEnabled, shareToken).
 		Scan(&out.ID, &out.Version, &out.CreatedAt)
 	if err != nil {
 		return nil, fmt.Errorf("artifacts: insert: %w", err)
@@ -223,6 +270,7 @@ func (s *Service) Submit(ctx context.Context, sessionID uuid.UUID, in SubmitInpu
 	out.Latest = true
 	out.WorkID = work
 	out.ContentTypeJudged = true
+	out.IsMain, out.PublicSharingEnabled, out.PublicShareToken = prevMain, sharingEnabled, shareToken
 	return &out, nil
 }
 
@@ -245,7 +293,8 @@ const selectSQL = `
 	       a.version = (SELECT max(b.version) FROM artifact b WHERE b.session_id = a.session_id AND b.name = a.name),
 	       r.verdict::text, r.comments, r.reviewer_agent_id, r.reviewer_task_id, r.decision_id, r.reviewed_at,
 	       a.work_id, a.content_type_judged,
-	       e.endorsed_by_agent_id, e.endorsed_by_task_id, e.comment, e.decision_id, e.endorsed_at
+	       e.endorsed_by_agent_id, e.endorsed_by_task_id, e.comment, e.decision_id, e.endorsed_at,
+	       a.is_main, a.public_sharing_enabled, a.public_share_token
 	FROM artifact a
 	LEFT JOIN agent ag ON ag.id = a.submitted_by_agent_id
 	LEFT JOIN artifact_review_latest r ON r.artifact_id = a.id
@@ -264,7 +313,8 @@ func scan(row pgx.Row) (*Row, error) {
 		&a.Description, &a.SubmittedByTaskID, &a.SubmittedByAgentID, &a.SubmittedByUserID,
 		&a.AgentName, &a.CreatedAt, &a.Latest,
 		&verdict, &rev.Comments, &reviewer, &rev.ReviewerTaskID, &rev.DecisionID, &reviewedAt, &a.WorkID, &a.ContentTypeJudged,
-		&endorser, &end.EndorsedByTaskID, &end.Comment, &end.DecisionID, &endorsedAt); err != nil {
+		&endorser, &end.EndorsedByTaskID, &end.Comment, &end.DecisionID, &endorsedAt,
+		&a.IsMain, &a.PublicSharingEnabled, &a.PublicShareToken); err != nil {
 		return nil, err
 	}
 	if verdict != nil && reviewer != nil && reviewedAt != nil {
@@ -487,4 +537,149 @@ func (s *Service) readHead(ctx context.Context, a *Row, n int) ([]byte, error) {
 		return nil, fmt.Errorf("artifacts: read head: %w", err)
 	}
 	return buf[:k], nil
+}
+
+// resolveLineage loads artifactID (whatever version the caller named) and
+// the id of the LATEST version of its (session_id, name) lineage — the row
+// every public-sharing/is_main mutation below actually applies to (공개 공유
+// 4단계: 항상 최신판, Director 확정). A caller who names an old version still
+// ends up changing the version people actually see.
+func (s *Service) resolveLineage(ctx context.Context, artifactID uuid.UUID) (base *Row, latestID uuid.UUID, err error) {
+	base, err = s.Get(ctx, artifactID)
+	if err != nil {
+		return nil, uuid.Nil, err
+	}
+	if err := s.DB.QueryRow(ctx, `SELECT id FROM artifact WHERE session_id = $1 AND name = $2
+		ORDER BY version DESC LIMIT 1`, base.SessionID, base.Name).Scan(&latestID); err != nil {
+		return nil, uuid.Nil, fmt.Errorf("artifacts: resolve lineage: %w", err)
+	}
+	return base, latestID, nil
+}
+
+// SetMain makes the latest version of artifactID's lineage the mission's
+// representative (공개 공유 4단계). An artifact outside any mission has no
+// representative concept (422 — nothing to be "main" of). Director 확정: a
+// conflicting is_main already set in the same work is demoted automatically,
+// never rejected — work_id is read from the LATEST row, not the row the
+// caller named, since the two can differ (work_id is set per submission, not
+// inherited the way is_main/sharing is).
+func (s *Service) SetMain(ctx context.Context, artifactID uuid.UUID) (*Row, error) {
+	base, latestID, err := s.resolveLineage(ctx, artifactID)
+	if err != nil {
+		return nil, err
+	}
+	latest := base
+	if latestID != base.ID {
+		if latest, err = s.Get(ctx, latestID); err != nil {
+			return nil, err
+		}
+	}
+	if latest.WorkID == nil {
+		return nil, apperr.Validation(apperr.Field("work_id", "required_for_main",
+			"미션에 속하지 않은 아티팩트는 대표로 지정할 수 없습니다"))
+	}
+	tx, err := s.DB.Begin(ctx)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = tx.Rollback(context.WithoutCancel(ctx)) }()
+	if _, err := tx.Exec(ctx, `UPDATE artifact SET is_main = false WHERE work_id = $1 AND is_main AND id <> $2`,
+		*latest.WorkID, latestID); err != nil {
+		return nil, fmt.Errorf("artifacts: demote previous main: %w", err)
+	}
+	if _, err := tx.Exec(ctx, `UPDATE artifact SET is_main = true WHERE id = $1`, latestID); err != nil {
+		return nil, fmt.Errorf("artifacts: set main: %w", err)
+	}
+	if err := tx.Commit(ctx); err != nil {
+		return nil, err
+	}
+	return s.Get(ctx, latestID)
+}
+
+// SetPublicSharing explicitly decides the latest version of artifactID's
+// lineage's public-sharing state (공개 공유 4단계, opt-out 모델). enabled=true
+// with no token yet — a brand-new lineage, or a pre-rollout one opted in for
+// the first time (소급 적용 없음: nobody else's artifact changes) — issues one
+// now; ReissueShareToken is what rotates an existing one.
+func (s *Service) SetPublicSharing(ctx context.Context, artifactID uuid.UUID, enabled bool) (*Row, error) {
+	_, latestID, err := s.resolveLineage(ctx, artifactID)
+	if err != nil {
+		return nil, err
+	}
+	if _, err := s.DB.Exec(ctx, `UPDATE artifact SET public_sharing_enabled = $2,
+		public_share_token = coalesce(public_share_token, gen_random_uuid()) WHERE id = $1`,
+		latestID, enabled); err != nil {
+		return nil, fmt.Errorf("artifacts: set public sharing: %w", err)
+	}
+	return s.Get(ctx, latestID)
+}
+
+// ReissueShareToken rotates the public link's token on the latest version of
+// artifactID's lineage — the old value stops resolving the instant this
+// commits (no revocation list kept; Director 확정: 유출 대비 재발급 가능).
+// Works even while sharing is off, so turning it back on later uses the
+// fresh token.
+func (s *Service) ReissueShareToken(ctx context.Context, artifactID uuid.UUID) (*Row, error) {
+	_, latestID, err := s.resolveLineage(ctx, artifactID)
+	if err != nil {
+		return nil, err
+	}
+	if _, err := s.DB.Exec(ctx, `UPDATE artifact SET public_share_token = gen_random_uuid() WHERE id = $1`,
+		latestID); err != nil {
+		return nil, fmt.Errorf("artifacts: reissue share token: %w", err)
+	}
+	return s.Get(ctx, latestID)
+}
+
+// GetByPublicToken resolves a public link. A token is MOVED, never copied,
+// across resubmissions (Submit's inheritance step clears it off the version
+// it supersedes in the same statement that plants it on the new one — see
+// the comment there), so at any instant at most one row in the whole table
+// holds a given token value, and that row is always the current latest of
+// its lineage (공개 뷰어는 항상 최신판만, Director 확정) — no re-chase needed
+// here. Disabled sharing — explicit off, or a pre-rollout row that never
+// decided (nil) — is NotFound, not 403: the caller has no account to be
+// refused with.
+func (s *Service) GetByPublicToken(ctx context.Context, token uuid.UUID) (*Row, error) {
+	a, err := scan(s.DB.QueryRow(ctx, selectSQL+` WHERE a.public_share_token = $1`, token))
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil, apperr.NotFound("artifact")
+	}
+	if err != nil {
+		return nil, err
+	}
+	if a.PublicSharingEnabled == nil || !*a.PublicSharingEnabled {
+		return nil, apperr.NotFound("artifact")
+	}
+	if err := s.judgeLegacy(ctx, a); err != nil {
+		return nil, err
+	}
+	return a, nil
+}
+
+// RelatedByWork is the public viewer's "관련 아티팩트" section (Director
+// 확정: 서버가 render-time 에 자동으로 붙인다, 대표 먼저) — the other public,
+// latest-version artifacts of the same mission. A nil workID (an artifact
+// outside any mission) has no siblings to show.
+func (s *Service) RelatedByWork(ctx context.Context, workID *uuid.UUID, excludeID uuid.UUID) ([]*Row, error) {
+	if workID == nil {
+		return nil, nil
+	}
+	rows, err := s.DB.Query(ctx, selectSQL+`
+		WHERE a.work_id = $1 AND a.id <> $2 AND a.public_sharing_enabled
+		  AND a.version = (SELECT max(b.version) FROM artifact b WHERE b.session_id = a.session_id AND b.name = a.name)
+		ORDER BY a.is_main DESC, a.created_at DESC`, *workID, excludeID)
+	if err != nil {
+		return nil, fmt.Errorf("artifacts: related by work: %w", err)
+	}
+	defer rows.Close()
+	out := []*Row{}
+	for rows.Next() {
+		a, err := scan(rows)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, a)
+	}
+	return out, rows.Err()
 }

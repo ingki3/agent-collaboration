@@ -25,6 +25,7 @@ import (
 	"github.com/ingki3/agent-collaboration/server/internal/artifacts"
 	"github.com/ingki3/agent-collaboration/server/internal/cards"
 	"github.com/ingki3/agent-collaboration/server/internal/httpapi/gen"
+	"github.com/ingki3/agent-collaboration/server/internal/rooms"
 	"github.com/ingki3/agent-collaboration/server/internal/router"
 	"github.com/ingki3/agent-collaboration/server/internal/sessions"
 )
@@ -405,13 +406,22 @@ func (s *Server) DownloadArtifact(w http.ResponseWriter, r *http.Request, artifa
 		writeProblem(w, p)
 		return
 	}
+	s.serveArtifactBody(w, r, a, params.Inline != nil && *params.Inline)
+}
+
+// serveArtifactBody is downloadArtifact's streaming/Range/security-header
+// logic, shared with getPublicArtifactContent (공개 공유 4단계) — the public
+// route gets the exact same CSP sandbox/nosniff/Range hardening a logged-in
+// download already has, for free, by construction rather than by duplicating
+// it. Callers have already decided access; this never checks it.
+func (s *Server) serveArtifactBody(w http.ResponseWriter, r *http.Request, a *artifacts.Row, inline bool) {
 	c, err := s.Artifacts.Open(r.Context(), a)
 	if err != nil {
 		writeErr(w, err)
 		return
 	}
 	defer func() { _ = c.Close() }()
-	disposition := previewDisposition(params.Inline != nil && *params.Inline, a.ContentTypeJudged, c.ContentType)
+	disposition := previewDisposition(inline, a.ContentTypeJudged, c.ContentType)
 	h := w.Header()
 	h.Set("Content-Type", c.ContentType)
 	h.Set("Content-Disposition", mime.FormatMediaType(disposition, map[string]string{"filename": c.Name}))
@@ -464,6 +474,147 @@ func (s *Server) DownloadArtifact(w http.ResponseWriter, r *http.Request, artifa
 	if _, err := io.Copy(w, io.LimitReader(c, length)); err != nil {
 		s.Log.Warn("artifact download interrupted", "artifact", a.ID, "err", err)
 	}
+}
+
+// sharingGate is the gate shared by the three person-facing public-sharing
+// mutations below (공개 공유 4단계): the artifact's room, and the SAME
+// `configure` permission boundary `UpdateRoom`'s budget-limit PATCH already
+// uses. `roomGate` resolves `s.user(r)` first, so an agent token is refused
+// with `403 task_token_scope` before this ever checks membership.
+func (s *Server) sharingGate(r *http.Request, artifactId uuid.UUID) (*gen.User, *artifacts.Row, *Problem) {
+	a, err := s.Artifacts.Get(r.Context(), artifactId)
+	if err != nil {
+		return nil, nil, apperr.As(err)
+	}
+	u, _, p := s.roomGate(r, a.SessionID, rooms.ActConfigure)
+	if p != nil {
+		return nil, nil, p
+	}
+	return u, a, nil
+}
+
+// SetArtifactSharing is 공개 공유 4단계's opt-out toggle — PATCH (naturally
+// idempotent, no Idempotency-Key needed, same shape as UpdateRoom).
+func (s *Server) SetArtifactSharing(w http.ResponseWriter, r *http.Request, artifactId gen.ArtifactId) {
+	_, a, p := s.sharingGate(r, artifactId)
+	if p != nil {
+		writeProblem(w, p)
+		return
+	}
+	var in gen.SetArtifactSharingJSONBody
+	if p := decodeJSON(w, r, &in); p != nil {
+		writeProblem(w, p)
+		return
+	}
+	out, err := s.Artifacts.SetPublicSharing(r.Context(), a.ID, in.Enabled)
+	if err != nil {
+		writeErr(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, artifactAPI(out, s.Auth.BaseURL))
+}
+
+// ReissueArtifactShareToken rotates the public link's token (공개 공유 4단계,
+// Director 확정: 유출 대비 재발급 가능) — a genuine action (not a state SET),
+// so it follows reviewArtifact/endorseArtifact's Idempotency-Key convention,
+// scoped per calling person like every other person-facing mutation (예:
+// updateRoomSettings, createWorkspace — `"user:"+u.Id.String()`).
+func (s *Server) ReissueArtifactShareToken(w http.ResponseWriter, r *http.Request, artifactId gen.ArtifactId, params gen.ReissueArtifactShareTokenParams) {
+	u, a, p := s.sharingGate(r, artifactId)
+	if p != nil {
+		writeProblem(w, p)
+		return
+	}
+	call := func() (int, any, *Problem) {
+		out, err := s.Artifacts.ReissueShareToken(r.Context(), a.ID)
+		if err != nil {
+			return 0, nil, apperr.As(err)
+		}
+		return http.StatusOK, artifactAPI(out, s.Auth.BaseURL), nil
+	}
+	s.idempotent(r.Context(), w, "user:"+u.Id.String(), optKey(params.IdempotencyKey), requestHash(r, nil), call)
+}
+
+// SetArtifactMain is 공개 공유 4단계's "미션 대표로 지정" — PUT (idempotent:
+// calling it again on the same artifact leaves the same end state).
+func (s *Server) SetArtifactMain(w http.ResponseWriter, r *http.Request, artifactId gen.ArtifactId) {
+	_, a, p := s.sharingGate(r, artifactId)
+	if p != nil {
+		writeProblem(w, p)
+		return
+	}
+	out, err := s.Artifacts.SetMain(r.Context(), a.ID)
+	if err != nil {
+		writeErr(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, artifactAPI(out, s.Auth.BaseURL))
+}
+
+// GetPublicArtifact is 공개 공유 4단계's unauthenticated metadata read —
+// openapi declares `security: []` on this operation (same precedent as
+// `previewInvite`), so no Principal check belongs here: the token itself is
+// the authorization.
+func (s *Server) GetPublicArtifact(w http.ResponseWriter, r *http.Request, token gen.PublicShareToken) {
+	a, err := s.Artifacts.GetByPublicToken(r.Context(), uuid.UUID(token))
+	if err != nil {
+		writeErr(w, err)
+		return
+	}
+	related, err := s.Artifacts.RelatedByWork(r.Context(), a.WorkID, a.ID)
+	if err != nil {
+		writeErr(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, publicArtifactAPI(a, related, s.Auth.BaseURL))
+}
+
+// GetPublicArtifactContent streams the body through the same
+// serveArtifactBody hardening a logged-in download gets (CSP sandbox ·
+// nosniff · Range) — `inline` by default since a public link exists to be
+// looked at, not forced to disk.
+func (s *Server) GetPublicArtifactContent(w http.ResponseWriter, r *http.Request, token gen.PublicShareToken, _ gen.GetPublicArtifactContentParams) {
+	a, err := s.Artifacts.GetByPublicToken(r.Context(), uuid.UUID(token))
+	if err != nil {
+		writeErr(w, err)
+		return
+	}
+	s.serveArtifactBody(w, r, a, true)
+}
+
+// publicArtifactAPI narrows a Row (and its public siblings) to what a
+// stranger on the internet may see — no session_id, work_id, or
+// submitted_by.* UUIDs (공개 공유 4단계: PublicArtifact는 Artifact를 그대로
+// 재사용하지 않는다).
+func publicArtifactAPI(a *artifacts.Row, related []*artifacts.Row, webURL string) gen.PublicArtifact {
+	webURL = strings.TrimRight(webURL, "/")
+	out := gen.PublicArtifact{
+		Name: a.Name, Type: a.Type, CreatedAt: a.CreatedAt, IsMain: a.IsMain,
+		ContentUrl: webURL + "/api/v1/public/artifacts/" + a.PublicShareToken.String() + "/content",
+		Related:    make([]gen.PublicArtifactSummary, 0, len(related)),
+	}
+	if a.ContentType != nil {
+		out.ContentType = nullable.NewNullableWithValue(*a.ContentType)
+	} else {
+		out.ContentType = nullable.NewNullNullable[string]()
+	}
+	if a.Description != nil {
+		out.Description = nullable.NewNullableWithValue(*a.Description)
+	} else {
+		out.Description = nullable.NewNullNullable[string]()
+	}
+	size := a.SizeBytes
+	out.SizeBytes = &size
+	for _, rel := range related {
+		if rel.PublicShareToken == nil {
+			continue
+		}
+		out.Related = append(out.Related, gen.PublicArtifactSummary{
+			Name: rel.Name, Type: rel.Type, IsMain: rel.IsMain,
+			PublicUrl: webURL + "/public/artifacts/" + rel.PublicShareToken.String(),
+		})
+	}
+	return out
 }
 
 // parseSingleRange reads RFC 9110 `bytes=first-last` / `bytes=first-` /
@@ -828,6 +979,19 @@ func artifactAPI(a *artifacts.Row, webURL string) gen.Artifact {
 	}
 	shareURL := strings.TrimRight(webURL, "/") + "/api/v1/artifacts/" + a.ID.String() + "/content"
 	out.ShareUrl = &shareURL
+	isMain := a.IsMain
+	out.IsMain = &isMain
+	if a.PublicSharingEnabled != nil {
+		out.PublicSharingEnabled = nullable.NewNullableWithValue(*a.PublicSharingEnabled)
+	} else {
+		out.PublicSharingEnabled = nullable.NewNullNullable[bool]()
+	}
+	if a.PublicSharingEnabled != nil && *a.PublicSharingEnabled && a.PublicShareToken != nil {
+		publicURL := strings.TrimRight(webURL, "/") + "/public/artifacts/" + a.PublicShareToken.String()
+		out.PublicShareUrl = nullable.NewNullableWithValue(publicURL)
+	} else {
+		out.PublicShareUrl = nullable.NewNullNullable[string]()
+	}
 	if a.WorkID != nil {
 		out.WorkId = nullable.NewNullableWithValue(openapi_types.UUID(*a.WorkID))
 	}

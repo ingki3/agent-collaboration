@@ -2829,13 +2829,22 @@ type Artifact struct {
 	Endorsement *ArtifactEndorsement `json:"endorsement,omitempty"`
 	Id          openapi_types.UUID   `json:"id"`
 
-	// Latest 같은 이름 중 최신 버전.
-	Latest    *bool              `json:"latest,omitempty"`
-	Name      string             `json:"name"`
-	Review    *ArtifactReview    `json:"review,omitempty"`
-	SessionId openapi_types.UUID `json:"session_id"`
+	// IsMain v0.19.4x(공개 공유 4단계) — 이 미션(work_id)의 대표 아티팩트. work 당 최대 1개(DB 유니크), 같은 이름의 새 버전이 나오면 이전 버전에서 자동으로 넘어온다.
+	IsMain *bool `json:"is_main,omitempty"`
 
-	// ShareUrl v0.3.20(PRD FR-4.3.2) — 사람이 브라우저로 여는 공유 주소: `COLAB_WEB_URL`(설정 없으면 `COLAB_SERVER_URL`) 기준으로 완성한 `downloadArtifact` 경로. 에이전트가 아는 API 경로(`/api/v1/artifacts/{id}/content`)는 리버스 프록시·터널 뒤에서 사람이 못 여는 호스트일 수 있다 — 에이전트는 사람에게 링크를 줄 때 이 칸만 쓴다.
+	// Latest 같은 이름 중 최신 버전.
+	Latest *bool  `json:"latest,omitempty"`
+	Name   string `json:"name"`
+
+	// PublicShareUrl 로그인 없이 누구나 열 수 있는 공개 링크(`/public/artifacts/{token}`). `public_sharing_enabled`가 `true`이고 토큰이 있을 때만 값이 있다 — `share_url`과 달리 로그인이 필요 없다.
+	PublicShareUrl nullable.Nullable[string] `json:"public_share_url,omitempty"`
+
+	// PublicSharingEnabled 공개 공유 opt-out 상태. `null` = 이 버전 계보가 아직 한 번도 결정한 적 없음(소급 적용 없음 — 과거 아티팩트는 명시적으로 켜기 전까지 계속 null). `false` = 명시적으로 끔.
+	PublicSharingEnabled nullable.Nullable[bool] `json:"public_sharing_enabled,omitempty"`
+	Review               *ArtifactReview         `json:"review,omitempty"`
+	SessionId            openapi_types.UUID      `json:"session_id"`
+
+	// ShareUrl v0.3.20(PRD FR-4.3.2) — 사람이 브라우저로 여는 공유 주소: `COLAB_WEB_URL`(설정 없으면 `COLAB_SERVER_URL`) 기준으로 완성한 `downloadArtifact` 경로. 워크스페이스 멤버만 열 수 있다(로그인 필요) — 에이전트가 아는 API 경로(`/api/v1/artifacts/{id}/content`)는 리버스 프록시·터널 뒤에서 사람이 못 여는 호스트일 수 있다.
 	ShareUrl    *string `json:"share_url,omitempty"`
 	SizeBytes   *int64  `json:"size_bytes,omitempty"`
 	StorageRef  string  `json:"storage_ref"`
@@ -4301,6 +4310,31 @@ type Problem struct {
 	AdditionalProperties map[string]interface{} `json:"-"`
 }
 
+// PublicArtifact defines model for PublicArtifact.
+type PublicArtifact struct {
+	ContentType nullable.Nullable[string] `json:"content_type,omitempty"`
+
+	// ContentUrl 본문(`getPublicArtifactContent`)의 절대 주소.
+	ContentUrl  string                    `json:"content_url"`
+	CreatedAt   time.Time                 `json:"created_at"`
+	Description nullable.Nullable[string] `json:"description,omitempty"`
+	IsMain      bool                      `json:"is_main"`
+	Name        string                    `json:"name"`
+
+	// Related 같은 미션의 다른 공개·최신판 아티팩트(대표 먼저, Director 확정 — 서버가 render-time 에 자동으로 붙인다).
+	Related   []PublicArtifactSummary `json:"related"`
+	SizeBytes *int64                  `json:"size_bytes,omitempty"`
+	Type      string                  `json:"type"`
+}
+
+// PublicArtifactSummary defines model for PublicArtifactSummary.
+type PublicArtifactSummary struct {
+	IsMain    bool   `json:"is_main"`
+	Name      string `json:"name"`
+	PublicUrl string `json:"public_url"`
+	Type      string `json:"type"`
+}
+
 // QueuedReason `task.queued_reason` (PRD §3.1) — 큐에 걸린 이유. `agent_global` 은 에이전트 `max_concurrent_tasks` 가 방을 가로질러 찼다(§12.1-5). v0.3.9 `approval_pending` — 일이 Director 승인만 남아(PRD FR-2A.2.3) 에이전트 메시지의 트리거를 보류 중. 이 task 는 dispatch 되지 않고, 승인되면 `cancelled`, 수정 요청·사람 지시·조건 변경이면 사유가 풀려 차례대로 돈다. FR-2A.2.1 의 「실행·대기 중」에 세지 않는다.
 type QueuedReason string
 
@@ -5592,6 +5626,9 @@ type ParticipantId = openapi_types.UUID
 // ProfileId defines model for ProfileId.
 type ProfileId = openapi_types.UUID
 
+// PublicShareToken defines model for PublicShareToken.
+type PublicShareToken = openapi_types.UUID
+
 // RoomId defines model for RoomId.
 type RoomId = openapi_types.UUID
 
@@ -5688,6 +5725,17 @@ type ReviewArtifactParams struct {
 
 // ReviewArtifactJSONBodyVerdict defines parameters for ReviewArtifact.
 type ReviewArtifactJSONBodyVerdict string
+
+// SetArtifactSharingJSONBody defines parameters for SetArtifactSharing.
+type SetArtifactSharingJSONBody struct {
+	Enabled bool `json:"enabled"`
+}
+
+// ReissueArtifactShareTokenParams defines parameters for ReissueArtifactShareToken.
+type ReissueArtifactShareTokenParams struct {
+	// IdempotencyKey 선택. 주면 `IdempotencyKeyRequired`와 같은 규칙.
+	IdempotencyKey *IdempotencyKeyOptional `json:"Idempotency-Key,omitempty"`
+}
 
 // LoginJSONBody defines parameters for Login.
 type LoginJSONBody struct {
@@ -5808,6 +5856,12 @@ type SupersedeMemoryJSONBody struct {
 type SupersedeMemoryParams struct {
 	// IdempotencyKey 선택. 주면 `IdempotencyKeyRequired`와 같은 규칙.
 	IdempotencyKey *IdempotencyKeyOptional `json:"Idempotency-Key,omitempty"`
+}
+
+// GetPublicArtifactContentParams defines parameters for GetPublicArtifactContent.
+type GetPublicArtifactContentParams struct {
+	// Range RFC 9110 바이트 범위(단일 범위만). 여러 범위·잘못된 범위는 `416`.
+	Range *string `json:"Range,omitempty"`
 }
 
 // ListArtifactsParams defines parameters for ListArtifacts.
@@ -6335,6 +6389,9 @@ type EndorseArtifactJSONRequestBody EndorseArtifactJSONBody
 
 // ReviewArtifactJSONRequestBody defines body for ReviewArtifact for application/json ContentType.
 type ReviewArtifactJSONRequestBody ReviewArtifactJSONBody
+
+// SetArtifactSharingJSONRequestBody defines body for SetArtifactSharing for application/json ContentType.
+type SetArtifactSharingJSONRequestBody SetArtifactSharingJSONBody
 
 // LoginJSONRequestBody defines body for Login for application/json ContentType.
 type LoginJSONRequestBody LoginJSONBody
@@ -7076,9 +7133,18 @@ type ServerInterface interface {
 	// EndorseArtifact 채택(`colab artifact endorse`) — FR-2A.1a(v0.19.28)
 	// (POST /artifacts/{artifactId}/endorsements)
 	EndorseArtifact(w http.ResponseWriter, r *http.Request, artifactId ArtifactId, params EndorseArtifactParams)
+	// SetArtifactMain 미션 대표로 지정(공개 공유 4단계)
+	// (PUT /artifacts/{artifactId}/main)
+	SetArtifactMain(w http.ResponseWriter, r *http.Request, artifactId ArtifactId)
 	// ReviewArtifact 리뷰 승인/반려(`colab review approve|reject`)
 	// (POST /artifacts/{artifactId}/review)
 	ReviewArtifact(w http.ResponseWriter, r *http.Request, artifactId ArtifactId, params ReviewArtifactParams)
+	// SetArtifactSharing 공개 공유 on/off(공개 공유 4단계)
+	// (PATCH /artifacts/{artifactId}/sharing)
+	SetArtifactSharing(w http.ResponseWriter, r *http.Request, artifactId ArtifactId)
+	// ReissueArtifactShareToken 공개 공유 토큰 재발급(공개 공유 4단계)
+	// (POST /artifacts/{artifactId}/sharing/reissue)
+	ReissueArtifactShareToken(w http.ResponseWriter, r *http.Request, artifactId ArtifactId, params ReissueArtifactShareTokenParams)
 	// Login 로그인(S1)
 	// (POST /auth/login)
 	Login(w http.ResponseWriter, r *http.Request)
@@ -7166,6 +7232,12 @@ type ServerInterface interface {
 	// GetMessage 메시지 하나(인박스 `mention` · `lane_blocked` 카드에서 이동)
 	// (GET /messages/{messageId})
 	GetMessage(w http.ResponseWriter, r *http.Request, messageId MessageId)
+	// GetPublicArtifact 공개 아티팩트 메타(로그인 없음)
+	// (GET /public/artifacts/{token})
+	GetPublicArtifact(w http.ResponseWriter, r *http.Request, token PublicShareToken)
+	// GetPublicArtifactContent 공개 아티팩트 본문(로그인 없음)
+	// (GET /public/artifacts/{token}/content)
+	GetPublicArtifactContent(w http.ResponseWriter, r *http.Request, token PublicShareToken, params GetPublicArtifactContentParams)
 	// DeleteRoom 방 삭제
 	// (DELETE /rooms/{roomId})
 	DeleteRoom(w http.ResponseWriter, r *http.Request, roomId RoomId)
@@ -7819,6 +7891,32 @@ func (siw *ServerInterfaceWrapper) EndorseArtifact(w http.ResponseWriter, r *htt
 	handler.ServeHTTP(w, r)
 }
 
+// SetArtifactMain operation middleware
+func (siw *ServerInterfaceWrapper) SetArtifactMain(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "artifactId" -------------
+	var artifactId ArtifactId
+
+	err = runtime.BindStyledParameterWithOptions("simple", "artifactId", r.PathValue("artifactId"), &artifactId, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "uuid", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "artifactId", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.SetArtifactMain(w, r, artifactId)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
 // ReviewArtifact operation middleware
 func (siw *ServerInterfaceWrapper) ReviewArtifact(w http.ResponseWriter, r *http.Request) {
 
@@ -7860,6 +7958,82 @@ func (siw *ServerInterfaceWrapper) ReviewArtifact(w http.ResponseWriter, r *http
 
 	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		siw.Handler.ReviewArtifact(w, r, artifactId, params)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// SetArtifactSharing operation middleware
+func (siw *ServerInterfaceWrapper) SetArtifactSharing(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "artifactId" -------------
+	var artifactId ArtifactId
+
+	err = runtime.BindStyledParameterWithOptions("simple", "artifactId", r.PathValue("artifactId"), &artifactId, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "uuid", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "artifactId", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.SetArtifactSharing(w, r, artifactId)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// ReissueArtifactShareToken operation middleware
+func (siw *ServerInterfaceWrapper) ReissueArtifactShareToken(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "artifactId" -------------
+	var artifactId ArtifactId
+
+	err = runtime.BindStyledParameterWithOptions("simple", "artifactId", r.PathValue("artifactId"), &artifactId, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "uuid", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "artifactId", Err: err})
+		return
+	}
+
+	// Parameter object where we will unmarshal all parameters from the context
+	var params ReissueArtifactShareTokenParams
+
+	headers := r.Header
+
+	// ------------- Optional header parameter "Idempotency-Key" -------------
+	if valueList, found := headers[http.CanonicalHeaderKey("Idempotency-Key")]; found {
+		var IdempotencyKey IdempotencyKeyOptional
+		n := len(valueList)
+		if n != 1 {
+			siw.ErrorHandlerFunc(w, r, &TooManyValuesForParamError{ParamName: "Idempotency-Key", Count: n})
+			return
+		}
+
+		err = runtime.BindStyledParameterWithOptions("simple", "Idempotency-Key", valueList[0], &IdempotencyKey, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: false, Type: "string", Format: "uuid"})
+		if err != nil {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "Idempotency-Key", Err: err})
+			return
+		}
+
+		params.IdempotencyKey = &IdempotencyKey
+
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.ReissueArtifactShareToken(w, r, artifactId, params)
 	}))
 
 	for _, middleware := range siw.HandlerMiddlewares {
@@ -8780,6 +8954,82 @@ func (siw *ServerInterfaceWrapper) GetMessage(w http.ResponseWriter, r *http.Req
 
 	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		siw.Handler.GetMessage(w, r, messageId)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// GetPublicArtifact operation middleware
+func (siw *ServerInterfaceWrapper) GetPublicArtifact(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "token" -------------
+	var token PublicShareToken
+
+	err = runtime.BindStyledParameterWithOptions("simple", "token", r.PathValue("token"), &token, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "uuid", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "token", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.GetPublicArtifact(w, r, token)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// GetPublicArtifactContent operation middleware
+func (siw *ServerInterfaceWrapper) GetPublicArtifactContent(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "token" -------------
+	var token PublicShareToken
+
+	err = runtime.BindStyledParameterWithOptions("simple", "token", r.PathValue("token"), &token, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "uuid", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "token", Err: err})
+		return
+	}
+
+	// Parameter object where we will unmarshal all parameters from the context
+	var params GetPublicArtifactContentParams
+
+	headers := r.Header
+
+	// ------------- Optional header parameter "Range" -------------
+	if valueList, found := headers[http.CanonicalHeaderKey("Range")]; found {
+		var Range string
+		n := len(valueList)
+		if n != 1 {
+			siw.ErrorHandlerFunc(w, r, &TooManyValuesForParamError{ParamName: "Range", Count: n})
+			return
+		}
+
+		err = runtime.BindStyledParameterWithOptions("simple", "Range", valueList[0], &Range, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: false, Type: "string", Format: ""})
+		if err != nil {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "Range", Err: err})
+			return
+		}
+
+		params.Range = &Range
+
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.GetPublicArtifactContent(w, r, token, params)
 	}))
 
 	for _, middleware := range siw.HandlerMiddlewares {
@@ -13091,6 +13341,11 @@ func HandlerWithOptions(si ServerInterface, options StdHTTPServerOptions) http.H
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/artifacts/{artifactId}/content", wrapper.DownloadArtifact)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/artifacts/{artifactId}/review", wrapper.ReviewArtifact)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/artifacts/{artifactId}/endorsements", wrapper.EndorseArtifact)
+	m.HandleFunc(http.MethodPatch+" "+options.BaseURL+"/artifacts/{artifactId}/sharing", wrapper.SetArtifactSharing)
+	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/artifacts/{artifactId}/sharing/reissue", wrapper.ReissueArtifactShareToken)
+	m.HandleFunc(http.MethodPut+" "+options.BaseURL+"/artifacts/{artifactId}/main", wrapper.SetArtifactMain)
+	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/public/artifacts/{token}", wrapper.GetPublicArtifact)
+	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/public/artifacts/{token}/content", wrapper.GetPublicArtifactContent)
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/rooms/{roomId}/decisions", wrapper.ListDecisions)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/rooms/{roomId}/decisions", wrapper.RecordDecision)
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/rooms/{roomId}/cost", wrapper.GetRoomCost)

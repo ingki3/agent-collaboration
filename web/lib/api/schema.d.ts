@@ -1545,6 +1545,125 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/artifacts/{artifactId}/sharing": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                artifactId: components["parameters"]["ArtifactId"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        /**
+         * 공개 공유 on/off(공개 공유 4단계)
+         * @description 권한: 로그인한 사람, 그 방의 `configure` 권한(`UpdateRoom`의 예산 한도 설정과 같은 경계). 에이전트 토큰은 `403 task_token_scope`.
+         *     이 아티팩트 "계보"(같은 `session_id`·`name`)의 **최신 버전**에 적용된다 — 과거 버전을 올려 끄거나 켜도 최신 버전이 바뀐다(공개 뷰어는 항상 최신판만, Director 확정).
+         *     `enabled: true`인데 아직 토큰이 없으면(과거 아티팩트를 처음 opt-in) 이 호출이 발급한다.
+         */
+        patch: operations["setArtifactSharing"];
+        trace?: never;
+    };
+    "/artifacts/{artifactId}/sharing/reissue": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                artifactId: components["parameters"]["ArtifactId"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * 공개 공유 토큰 재발급(공개 공유 4단계)
+         * @description 권한: 로그인한 사람, 그 방의 `configure` 권한.
+         *     새 토큰을 발급한다 — 값 교체 자체가 구 토큰을 조회 불가능하게 만든다(폐기 목록을 따로 두지 않음, Director 확정: 유출 대비 재발급 가능). 공개 공유가 꺼져 있어도 토큰은 발급되지만(`public_share_url`은 여전히 `null`), 다음에 켤 때 그 토큰을 그대로 쓴다.
+         *     이 아티팩트 "계보"의 최신 버전에 적용된다.
+         */
+        post: operations["reissueArtifactShareToken"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/artifacts/{artifactId}/main": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                artifactId: components["parameters"]["ArtifactId"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * 미션 대표로 지정(공개 공유 4단계)
+         * @description 권한: 로그인한 사람, 그 방의 `configure` 권한.
+         *     이 아티팩트의 미션(`work_id`)에서 이미 대표로 지정된 다른 아티팩트가 있으면 자동으로 내린다(Director 확정 — work 당 대표는 항상 1개, DB 유니크 제약). `work_id`가 없는(미션 밖) 아티팩트는 대표 개념이 없어 `422`.
+         *     이 아티팩트 "계보"의 최신 버전이 대표가 된다.
+         */
+        put: operations["setArtifactMain"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/public/artifacts/{token}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                token: components["parameters"]["PublicShareToken"];
+            };
+            cookie?: never;
+        };
+        /**
+         * 공개 아티팩트 메타(로그인 없음)
+         * @description 권한: 없음(공개 — 토큰이 곧 권한).
+         *     토큰이 가리키는 아티팩트 "계보"의 **항상 최신 버전**을 돌려준다(latest_only 토글과 무관). `public_sharing_enabled`가 꺼져 있으면(명시적으로 끔, 또는 존재하지 않는 토큰) `404`.
+         *     `related`는 같은 미션의 다른 공개·최신판 아티팩트를 서버가 render-time 에 자동으로 붙인 것(대표 먼저).
+         */
+        get: operations["getPublicArtifact"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/public/artifacts/{token}/content": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                token: components["parameters"]["PublicShareToken"];
+            };
+            cookie?: never;
+        };
+        /**
+         * 공개 아티팩트 본문(로그인 없음)
+         * @description 권한: 없음(공개 — 토큰이 곧 권한).
+         *     `downloadArtifact`와 같은 스트리밍·`Range`·`X-Content-Type-Options: nosniff`·`Content-Security-Policy: sandbox` 규칙을 그대로 쓴다. 미리보기 대상(`artifacts.Previewable`)이면 `Content-Disposition: inline`.
+         */
+        get: operations["getPublicArtifactContent"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/rooms/{roomId}/decisions": {
         parameters: {
             query?: never;
@@ -4482,8 +4601,14 @@ export interface components {
              * @description v0.2.0 — 이름·버전은 방 단위(미션이 달라도 같은 이름이면 다음 버전).
              */
             work_id?: string | null;
-            /** @description v0.3.20(PRD FR-4.3.2) — 사람이 브라우저로 여는 공유 주소: `COLAB_WEB_URL`(설정 없으면 `COLAB_SERVER_URL`) 기준으로 완성한 `downloadArtifact` 경로. 에이전트가 아는 API 경로(`/api/v1/artifacts/{id}/content`)는 리버스 프록시·터널 뒤에서 사람이 못 여는 호스트일 수 있다 — 에이전트는 사람에게 링크를 줄 때 이 칸만 쓴다. */
+            /** @description v0.3.20(PRD FR-4.3.2) — 사람이 브라우저로 여는 공유 주소: `COLAB_WEB_URL`(설정 없으면 `COLAB_SERVER_URL`) 기준으로 완성한 `downloadArtifact` 경로. 워크스페이스 멤버만 열 수 있다(로그인 필요) — 에이전트가 아는 API 경로(`/api/v1/artifacts/{id}/content`)는 리버스 프록시·터널 뒤에서 사람이 못 여는 호스트일 수 있다. */
             share_url?: string;
+            /** @description v0.19.4x(공개 공유 4단계) — 이 미션(work_id)의 대표 아티팩트. work 당 최대 1개(DB 유니크), 같은 이름의 새 버전이 나오면 이전 버전에서 자동으로 넘어온다. */
+            is_main?: boolean;
+            /** @description 공개 공유 opt-out 상태. `null` = 이 버전 계보가 아직 한 번도 결정한 적 없음(소급 적용 없음 — 과거 아티팩트는 명시적으로 켜기 전까지 계속 null). `false` = 명시적으로 끔. */
+            public_sharing_enabled?: boolean | null;
+            /** @description 로그인 없이 누구나 열 수 있는 공개 링크(`/public/artifacts/{token}`). `public_sharing_enabled`가 `true`이고 토큰이 있을 때만 값이 있다 — `share_url`과 달리 로그인이 필요 없다. */
+            public_share_url?: string | null;
         };
         ArtifactReview: {
             /** Format: uuid */
@@ -4513,6 +4638,27 @@ export interface components {
             decision_id?: string;
             /** Format: date-time */
             endorsed_at: string;
+        };
+        PublicArtifact: {
+            name: string;
+            type: string;
+            content_type?: string | null;
+            description?: string | null;
+            /** Format: int64 */
+            size_bytes?: number;
+            /** Format: date-time */
+            created_at: string;
+            is_main: boolean;
+            /** @description 본문(`getPublicArtifactContent`)의 절대 주소. */
+            content_url: string;
+            /** @description 같은 미션의 다른 공개·최신판 아티팩트(대표 먼저, Director 확정 — 서버가 render-time 에 자동으로 붙인다). */
+            related: components["schemas"]["PublicArtifactSummary"][];
+        };
+        PublicArtifactSummary: {
+            name: string;
+            type: string;
+            is_main: boolean;
+            public_url: string;
         };
         /**
          * @description `memory_item.kind`. `plan`·`progress` 는 쓰기가 lead·사람으로 제한된다(PRD FR-4.6 2).
@@ -5505,6 +5651,7 @@ export interface components {
         TaskId: string;
         HitlRequestId: string;
         ArtifactId: string;
+        PublicShareToken: string;
         /** @description 이전 응답의 `next_cursor`. 불투명 문자열. */
         Cursor: string;
         Limit: number;
@@ -8024,6 +8171,161 @@ export interface operations {
             403: components["responses"]["Forbidden"];
             404: components["responses"]["NotFound"];
             422: components["responses"]["ValidationError"];
+            default: components["responses"]["Problem"];
+        };
+    };
+    setArtifactSharing: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                artifactId: components["parameters"]["ArtifactId"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    enabled: boolean;
+                };
+            };
+        };
+        responses: {
+            /** @description 적용됨(최신 버전 행). */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Artifact"];
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            default: components["responses"]["Problem"];
+        };
+    };
+    reissueArtifactShareToken: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description 선택. 주면 `IdempotencyKeyRequired`와 같은 규칙. */
+                "Idempotency-Key"?: components["parameters"]["IdempotencyKeyOptional"];
+            };
+            path: {
+                artifactId: components["parameters"]["ArtifactId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 재발급됨(최신 버전 행). */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Artifact"];
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            default: components["responses"]["Problem"];
+        };
+    };
+    setArtifactMain: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                artifactId: components["parameters"]["ArtifactId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 지정됨(최신 버전 행). */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Artifact"];
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            422: components["responses"]["ValidationError"];
+            default: components["responses"]["Problem"];
+        };
+    };
+    getPublicArtifact: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                token: components["parameters"]["PublicShareToken"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 메타. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PublicArtifact"];
+                };
+            };
+            404: components["responses"]["NotFound"];
+            default: components["responses"]["Problem"];
+        };
+    };
+    getPublicArtifactContent: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description RFC 9110 바이트 범위(단일 범위만). 여러 범위·잘못된 범위는 `416`. */
+                Range?: string;
+            };
+            path: {
+                token: components["parameters"]["PublicShareToken"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 본문. `Accept-Ranges: bytes`. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/octet-stream": string;
+                };
+            };
+            /** @description `Range` 요청의 부분 본문(`Content-Range`). */
+            206: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/octet-stream": string;
+                };
+            };
+            404: components["responses"]["NotFound"];
+            /** @description 만족할 수 없는 범위. */
+            416: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
             default: components["responses"]["Problem"];
         };
     };
