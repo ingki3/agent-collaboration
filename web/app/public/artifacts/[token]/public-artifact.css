@@ -1,0 +1,83 @@
+/* 공개 뷰어(공개 공유 4단계) — (app) 셸 밖이라 자기 패딩·너비를 스스로 가진다. */
+.public-artifact-page {
+  min-height: 100vh;
+  background: var(--surface);
+  padding: 32px 24px 48px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+}
+.public-artifact-page__card {
+  width: 100%;
+  max-width: 420px;
+  background: var(--bg);
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  padding: 28px;
+  margin-top: 10vh;
+}
+.public-artifact-page__brand {
+  font-weight: 700;
+  letter-spacing: 0.06em;
+  color: var(--ink-3);
+  margin-bottom: 8px;
+}
+.public-artifact-page__title {
+  margin: 0 0 4px;
+  font-size: var(--fs-title);
+  font-weight: 600;
+}
+.public-artifact-page__head {
+  width: 100%;
+  max-width: 920px;
+  margin-bottom: 16px;
+  padding-bottom: 16px;
+  border-bottom: 1px solid var(--line);
+}
+.public-artifact-page__head h1 {
+  margin: 8px 0 4px;
+  font-size: var(--fs-title);
+}
+.public-artifact-page__meta {
+  margin: 0 0 8px;
+  color: var(--ink-3);
+}
+.public-artifact-page__link {
+  color: var(--ink-2);
+  text-decoration: underline;
+}
+.public-artifact-page__frame {
+  width: 100%;
+  max-width: 920px;
+  min-height: 70vh;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--bg);
+}
+.public-artifact-page__pre {
+  width: 100%;
+  max-width: 920px;
+  white-space: pre-wrap;
+  word-break: break-word;
+  background: var(--bg);
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  padding: 16px;
+}
+.public-artifact-page__media {
+  max-width: 920px;
+  width: 100%;
+}
+.public-artifact-page__related {
+  width: 100%;
+  max-width: 920px;
+  margin-top: 24px;
+}
+.public-artifact-page__related ul {
+  list-style: none;
+  padding: 0;
+  margin: 8px 0 0;
+}
+.public-artifact-page__related li {
+  padding: 6px 0;
+}

@@ -13,6 +13,7 @@ import Link from "next/link";
 import "./session-aside.css";
 import { Slot } from "./Slot";
 import { BudgetCapLine } from "./BudgetCapLine";
+import { ArtifactSharingControls } from "./ArtifactSharingControls";
 import { groupByWork, type Group } from "@/lib/room-view";
 import { relativeTime, humanDuration } from "@/lib/time";
 import { BUDGET_CAP, CREATE_ROOM, ROOM_PANEL, WORK_PANEL } from "@/lib/wording";
@@ -33,6 +34,10 @@ export interface RoomPanelProps {
   reads?: { out: number; in: number } | null;
   /** 방 누적 비용 줄 [상한 걸기] — updateRoom limits.budget_usd. `configure` 능력자에게만(방장·부방장·ws owner·admin). */
   onSetBudget?: (usd: number) => Promise<void>;
+  /** 아티팩트 줄의 공유 컨트롤(공개 공유 4단계) — 셋 다 `configure` 능력자에게만(`onSetBudget`과 같은 경계). */
+  onSetArtifactSharing?: (artifactId: string, enabled: boolean) => Promise<void>;
+  onReissueArtifactShare?: (artifactId: string) => Promise<void>;
+  onSetArtifactMain?: (artifactId: string) => Promise<void>;
   busy?: boolean;
 }
 
@@ -159,6 +164,16 @@ export function RoomPanel(props: RoomPanelProps) {
                       {a.endorsement && <span className="aside__badge aside__badge--done" data-testid="artifact-endorsed-badge">{ROOM_PANEL.endorsed_badge}</span>}
                       {/* v0.19.12 미디어 미리보기(PRD FR-4.3.1) — 우열은 최신 버전만 재생기·썸네일을 단다(이전 버전은 이름 줄만). */}
                       {a.latest !== false && mediaKind(a.content_type) !== "file" && <MediaGroup items={[a]} bare testId="room-artifact-media" />}
+                      {/* 공개 공유 4단계 — is_main·공개 링크도 최신 버전 행만 진짜다(SetMain 등은 늘 최신으로 떠오른다). */}
+                      {a.latest !== false && (
+                        <ArtifactSharingControls
+                          artifact={a}
+                          busy={props.busy}
+                          onSetSharing={props.onSetArtifactSharing ? (enabled) => props.onSetArtifactSharing!(a.id, enabled) : undefined}
+                          onReissueShare={props.onReissueArtifactShare ? () => props.onReissueArtifactShare!(a.id) : undefined}
+                          onSetMain={props.onSetArtifactMain ? () => props.onSetArtifactMain!(a.id) : undefined}
+                        />
+                      )}
                     </li>
                   )}
                 />

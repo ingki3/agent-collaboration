@@ -1028,3 +1028,36 @@ export function deleteRoomGate(room: { my_room_role: string | null; active_work_
   if (room.my_room_role === "owner" || me.canManage) return { ok: true };
   return { ok: false, reason: ROOM_MENU.delete_role };
 }
+
+/**
+ * 아티팩트 공유 컨트롤(`ArtifactSharingControls`, 공개 공유 4단계, 서버 PR #459 뒤) — `BudgetCapLine` 과 같은 모양:
+ * 정보(대표·공개 상태)는 늘 보이고, 바꾸는 버튼만 권한자에게(RoomPanel 이 `configure` 능력자에게만 주입).
+ */
+export const ARTIFACT_SHARING = {
+  main_badge: "대표",
+  set_main: "대표로 지정",
+  sharing_on: "공개 공유 중",
+  toggle_on: "공개로 전환",
+  toggle_off: "비공개로 전환",
+  copy_link: "링크 복사",
+  copied: "복사됨",
+  reissue: "링크 재발급",
+  reissue_confirm_prompt: "정말 재발급할까요? 기존 링크는 바로 끊어집니다",
+  reissue_confirm: "재발급",
+  reissue_cancel: "취소",
+} as const;
+
+/**
+ * 공개 뷰어 페이지(`/public/artifacts/{token}`, 공개 공유 4단계) — 로그인 없이 누구나 연다. 검색엔진 noindex
+ * (Director 확정) · latest_only 토글과 무관하게 늘 최신판(Director 확정, `app/public/layout.tsx`).
+ */
+export const PUBLIC_ARTIFACT_PAGE = {
+  brand: "COLAB",
+  loading: "불러오는 중…",
+  not_found_title: "열 수 없습니다",
+  not_found_body: "이 링크가 더는 유효하지 않습니다 — 공유가 꺼졌거나 링크가 재발급되었을 수 있습니다",
+  main_badge: "대표",
+  no_preview: "이 형식은 화면에서 바로 보여 줄 수 없습니다 — 아래 링크로 내려받으세요",
+  download: "내려받기",
+  related_title: "같은 미션의 다른 공개 아티팩트",
+} as const;

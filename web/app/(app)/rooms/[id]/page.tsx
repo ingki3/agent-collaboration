@@ -1432,6 +1432,30 @@ export default function RoomPage() {
               reads={reads}
               busy={busy}
               onSetBudget={caps.has("configure") && !archived ? async (usd) => setRoom(await api.patch("/rooms/{roomId}", { path: { roomId }, body: { limits: { budget_usd: usd } } })) : undefined}
+              onSetArtifactSharing={
+                caps.has("configure") && !archived
+                  ? async (artifactId, enabled) => {
+                      const a = await api.patch("/artifacts/{artifactId}/sharing", { path: { artifactId }, body: { enabled } });
+                      setArtifacts((cur) => (cur ? cur.map((x) => (x.id === a.id ? a : x)) : cur));
+                    }
+                  : undefined
+              }
+              onReissueArtifactShare={
+                caps.has("configure") && !archived
+                  ? async (artifactId) => {
+                      const a = await api.post("/artifacts/{artifactId}/sharing/reissue", { path: { artifactId }, idempotencyKey: newIdempotencyKey() });
+                      setArtifacts((cur) => (cur ? cur.map((x) => (x.id === a.id ? a : x)) : cur));
+                    }
+                  : undefined
+              }
+              onSetArtifactMain={
+                caps.has("configure") && !archived
+                  ? async (artifactId) => {
+                      const a = await api.put("/artifacts/{artifactId}/main", { path: { artifactId } });
+                      setArtifacts((cur) => (cur ? cur.map((x) => (x.id === a.id ? a : x.is_main && x.work_id === a.work_id ? { ...x, is_main: false } : x)) : cur));
+                    }
+                  : undefined
+              }
             />
           </div>
         </section>
