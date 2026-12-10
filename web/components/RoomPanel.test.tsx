@@ -5,8 +5,8 @@
  * `/artifacts/:id`(새 탭)로 링크해 브라우저에서 바로 열 수 있게 한다.
  */
 import "@testing-library/jest-dom/vitest";
-import { afterEach, describe, expect, it } from "vitest";
-import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { RoomPanel } from "./RoomPanel";
 import type { Artifact, Room } from "@/lib/api/types";
 
@@ -143,5 +143,54 @@ describe("아티팩트 목록 — 이름 검색·종류 필터·채택 배지", 
     const planRow = rows.find((r) => r.getAttribute("data-artifact-id") === "art-plan")!;
     expect(within(diffRow).getByTestId("artifact-endorsed-badge")).toHaveTextContent("채택됨");
     expect(within(planRow).queryByTestId("artifact-endorsed-badge")).not.toBeInTheDocument();
+  });
+});
+
+describe("공개 공유 4단계 — 아티팩트 줄의 ArtifactSharingControls 연결", () => {
+  it("onSetArtifactMain 이 그 아티팩트의 id 로 불린다", async () => {
+    const onSetArtifactMain = vi.fn().mockResolvedValue(undefined);
+    render(
+      <RoomPanel
+        room={room} works={[]} artifacts={[artifact({ id: "art-main", work_id: "w1" })]} decisions={[]}
+        selectedWorkId={null} open onToggle={() => undefined}
+        onSetArtifactMain={onSetArtifactMain}
+      />,
+    );
+    fireEvent.click(screen.getByTestId("artifact-sharing-set-main"));
+    await waitFor(() => expect(onSetArtifactMain).toHaveBeenCalledWith("art-main"));
+  });
+
+  it("onSetArtifactSharing 이 그 아티팩트의 id · 새 값으로 불린다", async () => {
+    const onSetArtifactSharing = vi.fn().mockResolvedValue(undefined);
+    render(
+      <RoomPanel
+        room={room} works={[]} artifacts={[artifact({ id: "art-share" })]} decisions={[]}
+        selectedWorkId={null} open onToggle={() => undefined}
+        onSetArtifactSharing={onSetArtifactSharing}
+      />,
+    );
+    fireEvent.click(screen.getByTestId("artifact-sharing-toggle"));
+    await waitFor(() => expect(onSetArtifactSharing).toHaveBeenCalledWith("art-share", true));
+  });
+
+  it("핸들러가 전혀 없으면(권한 없음) 공개도 대표도 아닌 아티팩트에는 아무것도 그리지 않는다 — 기존 화면 그대로", () => {
+    render(
+      <RoomPanel
+        room={room} works={[]} artifacts={[artifact({ id: "art-plain" })]} decisions={[]}
+        selectedWorkId={null} open onToggle={() => undefined}
+      />,
+    );
+    expect(screen.queryByTestId("artifact-sharing")).not.toBeInTheDocument();
+  });
+
+  it("옛 버전(latest=false)에는 공유 컨트롤을 그리지 않는다 — 최신판만 진짜다", () => {
+    render(
+      <RoomPanel
+        room={room} works={[]} artifacts={[artifact({ id: "art-old", version: 1, latest: false, is_main: true })]} decisions={[]}
+        selectedWorkId={null} open onToggle={() => undefined} onSetArtifactMain={vi.fn()}
+      />,
+    );
+    fireEvent.click(screen.getByTestId("room-artifacts-version-toggle"));
+    expect(screen.queryByTestId("artifact-sharing")).not.toBeInTheDocument();
   });
 });
